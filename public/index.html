@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project Management Tool</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; background: #f4f5f7; margin: 0; }
+    .wrap { max-width: 1100px; margin: 0 auto; padding: 16px; }
+    .card { background: #fff; border-radius: 8px; padding: 12px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+    input, textarea, select { width: 100%; padding: 7px; margin: 3px 0; border: 1px solid #ccc; border-radius: 6px; }
+    button { padding: 6px 12px; border: 0; border-radius: 6px; background: #0052cc; color: #fff; cursor: pointer; margin-top: 3px; }
+    button.light { background: #e4e6eb; color: #000; }
+    button.red { background: #de350b; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .layout { display: flex; gap: 16px; flex-wrap: wrap; }
+    .side { flex: 1; min-width: 240px; }
+    .main { flex: 3; min-width: 300px; }
+    .board { display: flex; gap: 10px; flex-wrap: wrap; }
+    .col { flex: 1; min-width: 240px; background: #ebecf0; border-radius: 8px; padding: 8px; }
+    .col h4 { margin: 4px 0 8px; }
+    .comment { font-size: 13px; background: #f4f5f7; padding: 4px 6px; border-radius: 6px; margin-top: 3px; }
+    .project { cursor: pointer; }
+    .project.active { border: 2px solid #0052cc; }
+    .error { color: red; font-size: 14px; }
+    .hidden { display: none; }
+    small { color: #555; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h2>Project Management Tool</h2>
+
+  <!-- Auth section -->
+  <div id="auth" class="card" style="max-width:400px">
+    <input id="username" placeholder="Username (for register)">
+    <input id="email" placeholder="Email">
+    <input id="password" type="password" placeholder="Password">
+    <button onclick="login()">Login</button>
+    <button class="light" onclick="register()">Register</button>
+    <div id="authError" class="error"></div>
+  </div>
+
+  <!-- App section -->
+  <div id="app" class="hidden">
+    <div class="row card">
+      <b id="meName"></b>
+      <button class="light" onclick="logout()">Logout</button>
+    </div>
+
+    <div class="layout">
+      <div class="side">
+        <div class="card">
+          <b>New project</b>
+          <input id="pName" placeholder="Project name">
+          <input id="pDesc" placeholder="Description">
+          <button onclick="createProject()">Create project</button>
+        </div>
+        <div id="projects"></div>
+      </div>
+
+      <div class="main">
+        <div id="empty" class="card">Select or create a project.</div>
+        <div id="projectView" class="hidden">
+          <div class="card">
+            <div class="row">
+              <h3 id="projTitle" style="margin:0"></h3>
+              <button id="delProjBtn" class="red hidden" onclick="deleteProject()">Delete project</button>
+            </div>
+            <small id="projDesc"></small>
+            <p><b>Members:</b> <span id="members"></span></p>
+            <div id="addMember" class="hidden">
+              <input id="memberEmail" placeholder="Add member by email">
+              <button class="light" onclick="addMember()">Add member</button>
+            </div>
+            <div id="projError" class="error"></div>
+          </div>
+
+          <div class="card">
+            <b>New task</b>
+            <input id="tTitle" placeholder="Task title">
+            <input id="tDesc" placeholder="Description">
+            <select id="tAssign"></select>
+            <button onclick="createTask()">Add task</button>
+          </div>
+
+          <div class="board">
+            <div class="col"><h4>To Do</h4><div id="col-todo"></div></div>
+            <div class="col"><h4>In Progress</h4><div id="col-in-progress"></div></div>
+            <div class="col"><h4>Done</h4><div id="col-done"></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  let token = localStorage.getItem('token');
+  let me = JSON.parse(localStorage.getItem('user') || 'null');
+  let current = null; // currently opened project
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  async function api(path, method = 'GET', body) {
+    const res = await fetch('/api' + path, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: 'Bearer ' + token } : {})
+      },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.msg || 'Something went wrong');
+    return data;
+  }
+
+  async function register() {
+    try {
+      await api('/auth/register', 'POST', {
+        username: $('username').value,
+        email: $('email').value,
+        password: $('password').value
+      });
+      await login();
+    } catch (e) { $('authError').textContent = e.message; }
+  }
+
+  async function login() {
+    try {
+      const data = await api('/auth/login', 'POST', {
+        email: $('email').value,
+        password: $('password').value
+      });
+      token = data.token;
+      me = data.user;
+      localStorage.setItem('token', token);
+      localStorage.setItem('user', JSON.stringify(me));
+      showApp();
+    } catch (e) { $('authError').textContent = e.message; }
+  }
+
+  function logout() {
+    localStorage.clear();
+    location.reload();
+  }
+
+  function showApp() {
+    $('auth').classList.add('hidden');
+    $('app').classList.remove('hidden');
+    $('meName').textContent = '@' + me.username;
+    loadProjects();
+  }
+
+  async function loadProjects() {
+    const projects = await api('/projects');
+    $('projects').innerHTML = projects.map(p => `
+      <div class="card project ${current && current._id === p._id ? 'active' : ''}" onclick="openProject('${p._id}')">
+        <b>${esc(p.name)}</b><br><small>${esc(p.description || '')}</small>
+      </div>`).join('') || '<small>No projects yet.</small>';
+  }
+
+  async function createProject() {
+    const name = $('pName').value.trim();
+    if (!name) return;
+    await api('/projects', 'POST', { name, description: $('pDesc').value });
+    $('pName').value = '';
+    $('pDesc').value = '';
+    loadProjects();
+  }
+
+  async function openProject(id) {
+    current = await api('/projects/' + id);
+    $('empty').classList.add('hidden');
+    $('projectView').classList.remove('hidden');
+    $('projTitle').textContent = current.name;
+    $('projDesc').textContent = current.description || '';
+    $('members').textContent = current.members.map(m => m.username).join(', ');
+    const isOwner = current.owner === me.id;
+    $('addMember').classList.toggle('hidden', !isOwner);
+    $('delProjBtn').classList.toggle('hidden', !isOwner);
+    $('tAssign').innerHTML = '<option value="">Unassigned</option>' +
+      current.members.map(m => `<option value="${m._id}">${esc(m.username)}</option>`).join('');
+    $('projError').textContent = '';
+    loadProjects();
+    loadTasks();
+  }
+
+  async function deleteProject() {
+    if (!confirm('Delete this project and all its tasks?')) return;
+    await api('/projects/' + current._id, 'DELETE');
+    current = null;
+    $('projectView').classList.add('hidden');
+    $('empty').classList.remove('hidden');
+    loadProjects();
+  }
+
+  async function addMember() {
+    try {
+      await api(`/projects/${current._id}/members`, 'PUT', { email: $('memberEmail').value });
+      $('memberEmail').value = '';
+      openProject(current._id);
+    } catch (e) { $('projError').textContent = e.message; }
+  }
+
+  async function createTask() {
+    const title = $('tTitle').value.trim();
+    if (!title) return;
+    await api(`/tasks/project/${current._id}`, 'POST', {
+      title,
+      description: $('tDesc').value,
+      assignedTo: $('tAssign').value
+    });
+    $('tTitle').value = '';
+    $('tDesc').value = '';
+    loadTasks();
+  }
+
+  async function loadTasks() {
+    const tasks = await api(`/tasks/project/${current._id}`);
+    ['todo', 'in-progress', 'done'].forEach(s => {
+      $('col-' + s).innerHTML = tasks.filter(t => t.status === s).map(taskCard).join('');
+    });
+  }
+
+  function taskCard(t) {
+    const assigned = t.assignedTo ? t.assignedTo._id : '';
+    const memberOptions = '<option value="">Unassigned</option>' + current.members
+      .map(m => `<option value="${m._id}" ${m._id === assigned ? 'selected' : ''}>${esc(m.username)}</option>`).join('');
+    const statusOptions = [['todo', 'To Do'], ['in-progress', 'In Progress'], ['done', 'Done']]
+      .map(([v, l]) => `<option value="${v}" ${t.status === v ? 'selected' : ''}>${l}</option>`).join('');
+    return `
+      <div class="card">
+        <div class="row"><b>${esc(t.title)}</b>
+          <button class="red" onclick="deleteTask('${t._id}')">x</button></div>
+        <small>${esc(t.description || '')}</small>
+        <div>
+          <button class="light" onclick="updateTask('${t._id}', { status: 'todo' })">To Do</button>
+          <button class="light" onclick="updateTask('${t._id}', { status: 'in-progress' })">In Progress</button>
+          <button class="light" onclick="updateTask('${t._id}', { status: 'done' })">Done</button>
+        </div>
+        <select onchange="updateTask('${t._id}', { assignedTo: this.value })">${memberOptions}</select>
+        ${t.comments.map(c => `<div class="comment"><b>@${esc(c.author.username)}</b> ${esc(c.text)}</div>`).join('')}
+        <input id="ci-${t._id}" placeholder="Write a comment">
+        <button class="light" onclick="addComment('${t._id}')">Comment</button>
+      </div>`;
+  }
+
+    async function updateTask(id, data) {
+    try {
+      await api('/tasks/' + id, 'PUT', data);
+      loadTasks();
+    } catch (e) {
+      alert(e.message);
+    }
+  }
+
+  async function deleteTask(id) {
+    await api('/tasks/' + id, 'DELETE');
+    loadTasks();
+  }
+
+  async function addComment(id) {
+    const text = $('ci-' + id).value.trim();
+    if (!text) return;
+    await api(`/tasks/${id}/comments`, 'POST', { text });
+    loadTasks();
+  }
+
+  if (token && me) showApp();
+</script>
+</body>
+</html>
